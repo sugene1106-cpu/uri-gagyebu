@@ -41,7 +41,7 @@ import {
   addMoneyItem,
   saveMoneyItem,
   renameMoneyItem,
-  deleteMoneyItem, deleteMoneyNote, planView, setPlanCell, setPlanBasis, copyMoneyNotes, saveBudgetNote, shortRoadmap, setRoadmapInclude, longRoadmap, setupLongRoadmap, setLongYears, setLongMilestones, saveLongRow, saveLongNote, saveLongVersion, getLongVersion, setAssetActual, setAccountInAssets, loansView, setFeatureLoan, saveLoanSchedule, saveLoanLink, valuationsView, setValuation, batchView, saveBatch, carryLongRoadmap, annualView, saveYearRecord, saveYearNote, setHousehold, resetMemberPassword, setAssetTrendExclude, loadMonthCfg, saveMonthCfg, notionImportStatus, clearNotionImport } from './ops';
+  deleteMoneyItem, deleteMoneyNote, planView, setPlanCell, setPlanBasis, copyMoneyNotes, saveBudgetNote, shortRoadmap, setRoadmapInclude, longRoadmap, setupLongRoadmap, setLongYears, setLongMilestones, saveLongRow, saveLongNote, saveLongVersion, getLongVersion, setAssetActual, setAccountInAssets, loansView, setFeatureLoan, saveLoanSchedule, saveLoanLink, valuationsView, setValuation, batchView, saveBatch, carryLongRoadmap, annualView, saveYearRecord, saveYearNote, setHousehold, resetMemberPassword, setAssetTrendExclude, loadMonthCfg, saveMonthCfg, saveMonthPeriod, notionImportStatus, clearNotionImport } from './ops';
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });
@@ -120,6 +120,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (path === '/recurring/batch') return json(await batchView(env, q.get('month') ?? ''));
     if (path === '/users/reset' && method === 'POST') return json(await resetMemberPassword(env, user, body));
     if (path === '/month-cfg' && method === 'POST') return json(await saveMonthCfg(env, user, body));
+    if (path === '/month-period' && method === 'POST') return json(await saveMonthPeriod(env, user, body));
     if (path === '/household' && method === 'POST') return json(await setHousehold(env, user, body.name));
     if (path === '/annual') return json(await annualView(env, q.get('year') ?? ''));
     if (path === '/annual/record' && method === 'POST') return json(await saveYearRecord(env, user, body));

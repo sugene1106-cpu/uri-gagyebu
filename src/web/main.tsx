@@ -1,4 +1,5 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { Fragment, StrictMode, useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
 
 // 금액 칸에 어디서 복사한 값이든 붙여넣기: 기기 기본 붙여넣기는 그대로 두고(삼성 탭 등에서도 되게),
@@ -16,7 +17,7 @@ document.addEventListener('paste', (e) => {
   }
 });
 import { Accounts } from './Accounts';
-import { api, NeedLogin } from './api';
+import { api, busy, isDirty, NeedLogin, setDirty } from './api';
 import type { Boot } from './data';
 import { kstToday, setMonthCfg } from '../shared/dates';
 import { MonthStartPicker } from './MonthStart';
@@ -233,6 +234,57 @@ function App() {
     },
     [toast],
   );
+  // 새로고침: 지금 화면을 그대로 두고 자료만 새로 받기(화면을 새로 그림 → 각 화면이 다시 불러옴), 보던 위치는 되돌림
+  const [rev, setRev] = useState(0);
+  const [spin, setSpin] = useState(false);
+  const lastLoad = useRef(Date.now());
+  const refresh = useCallback(
+    (manual: boolean) => {
+      lastLoad.current = Date.now();
+      const y = scrollY;
+      setDirty(false);
+      if (manual) setSpin(true);
+      loadBoot();
+      setRev((r) => r + 1);
+      const start = Date.now();
+      const done = () => {
+        if (busy() && Date.now() - start < 8000) return void setTimeout(done, 80);
+        requestAnimationFrame(() => scrollTo(0, y));
+        setSpin(false);
+        if (manual) toast('새로 불러왔어요');
+      };
+      setTimeout(done, 150);
+    },
+    [loadBoot, toast],
+  );
+  // 다른 앱(클로드 등)에 다녀오면 저절로 새로고침 — 적다 만 칸이나 열린 창이 있으면 건너뜀(적던 게 날아가지 않게)
+  useEffect(() => {
+    if (!boot) return;
+    const typed = (e: Event) => {
+      if (!(e.target as Element | null)?.closest?.('header')) setDirty(true);
+    };
+    const clean = () => setDirty(false);
+    const back = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastLoad.current < 5000) return;
+      if (isDirty() || document.querySelector('.pop-bg, .side-col.as-modal, .pickbar, .dpick-pop, .cell-menu, .notepop-box')) return;
+      refresh(false);
+    };
+    document.addEventListener('input', typed, true);
+    document.addEventListener('change', typed, true);
+    addEventListener('hashchange', clean);
+    document.addEventListener('visibilitychange', back);
+    addEventListener('focus', back);
+    addEventListener('pageshow', back);
+    return () => {
+      document.removeEventListener('input', typed, true);
+      document.removeEventListener('change', typed, true);
+      removeEventListener('hashchange', clean);
+      document.removeEventListener('visibilitychange', back);
+      removeEventListener('focus', back);
+      removeEventListener('pageshow', back);
+    };
+  }, [boot != null, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => void loadStatus(), [loadStatus]);
   useEffect(() => {
     if (status?.user) loadBoot();
@@ -261,13 +313,16 @@ function App() {
   else if (path.startsWith('/review')) body = <Review key={qs ?? ''} boot={boot} onError={onError} toast={toast} go={go} initialMonth={params.get('month') ?? undefined} />;
   else if (path.startsWith('/accounts')) body = <Accounts boot={boot} onError={onError} toast={toast} go={go} reloadBoot={loadBoot} />;
   else if (path.startsWith('/settings')) body = <Settings key={qs ?? ''} boot={boot} onError={onError} toast={toast} reloadBoot={loadBoot} initialTab={params.get('tab') ?? undefined} />;
-  else body = <Home boot={boot} onError={onError} toast={toast} go={go} />;
+  else body = <Home boot={boot} onError={onError} toast={toast} go={go} reloadBoot={loadBoot} />;
 
   const on = (p: string) => (p === '/' ? path === '/' || path === '' : path.startsWith(p)) ? 'on' : '';
   return (
     <>
       <header className="top">
         <b>{boot.household}</b>
+        <button className={`refresh ${spin ? 'spin' : ''}`} onClick={() => refresh(true)} title="새로고침" aria-label="새로고침">
+          <RefreshCw size={17} strokeWidth={2.2} aria-hidden />
+        </button>
         <a href="#/" className={on('/')}>
           홈
         </a>
@@ -304,7 +359,7 @@ function App() {
           로그아웃
         </a>
       </header>
-      <main>{body}<footer className="credit">© 2026 모아모아 · 판매·무단 재배포 금지</footer></main>
+      <main><Fragment key={rev}>{body}</Fragment><footer className="credit">© 2026 모아모아 · 판매·무단 재배포 금지</footer></main>
       {toastMsg && <div className="toast">{toastMsg}</div>}
       <UpdateNews installedOn={boot.installedOn ?? null} go={go} />
       <UpdateBar />

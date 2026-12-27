@@ -1,6 +1,6 @@
 // 가계부 작업: 화면 API가 부르는 곳
 
-import { setMonthCfg, addMonths, calMonthOf, daysOfMonth, dayOfMonth, inMonth, isDate, isMonth, kstToday, monthCfg, monthOf, monthRange, nextMonth, normMonthCfg, yearRange } from '../shared/dates';
+import { setMonthCfg, addMonths, calMonthOf, daysOfMonth, dayOfMonth, inMonth, isDate, isMonth, kstToday, monthCfg, monthOf, monthRange, nextMonth, normMonthCfg, yearRange, addDays, startInBounds, PERIOD_SLACK, shortDate } from '../shared/dates';
 import { accountBalances, budgetLines, DEFAULT_CATEGORIES, longCalc, monthTotals, recurringDates, valuedAt , pledgeUp } from '../shared/rules';
 import { ACCOUNT_KINDS, GROUPS, isSpending, type Account, type Category, type Group, type Tx, type User } from '../shared/types';
 import { hashPassword } from './auth';
@@ -53,7 +53,7 @@ export async function setup(env: Env, input: { name: string; password: string; h
 }
 
 // ---------- 한 달 시작일 (가족 공용) ----------
-// settings 'month_start'(1~28) · 'month_label'(end|start). 없으면 1일~말일. 서버는 요청마다 loadMonthCfg로 맞춘다.
+// settings 'month_start'(1~31, 없는 날이면 말일) · 'month_label'(end|start). 없으면 1일~말일. 서버는 요청마다 loadMonthCfg로 맞춘다.
 
 function monthCfgStmts(env: Env, c: { start: number; label: string }) {
   const up = 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value';
@@ -61,20 +61,61 @@ function monthCfgStmts(env: Env, c: { start: number; label: string }) {
 }
 
 export async function loadMonthCfg(env: Env) {
-  const rows = await all(env, "SELECT key, value FROM settings WHERE key IN ('month_start', 'month_label')", [], (r) => [String(r.key), String(r.value)] as const);
+  const rows = await all(env, "SELECT key, value FROM settings WHERE key IN ('month_start', 'month_label', 'month_mode')", [], (r) => [String(r.key), String(r.value)] as const);
   const m = new Map(rows);
-  setMonthCfg({ start: m.get('month_start') ?? 1, label: m.get('month_label') ?? 'end' });
+  const mode = m.get('month_mode') ?? 'day';
+  const starts = mode === 'custom' ? Object.fromEntries(await all(env, 'SELECT month, start_date FROM month_periods', [], (r) => [String(r.month), String(r.start_date)] as const)) : {};
+  setMonthCfg({ start: m.get('month_start') ?? 1, label: m.get('month_label') ?? 'end', mode, starts });
 }
 
-export async function saveMonthCfg(env: Env, user: User, input: { start?: unknown; label?: unknown }) {
+export async function saveMonthCfg(env: Env, user: User, input: { start?: unknown; label?: unknown; mode?: unknown }) {
   const s = Number(input.start);
-  if (!Number.isInteger(s) || s < 1 || s > 28) throw new UserError('시작일은 1일부터 28일 사이에서 골라 주세요.');
+  if (!Number.isInteger(s) || s < 1 || s > 31) throw new UserError('시작일은 1일부터 31일 사이에서 골라 주세요.');
+  const mode = input.mode === 'custom' ? 'custom' : 'day';
   const c = normMonthCfg({ start: s, label: input.label });
   const before = monthCfg();
-  await env.DB.batch(monthCfgStmts(env, c));
-  setMonthCfg(c);
-  await log(env, user.name, '한 달 시작일', { before, after: c });
-  return { monthCfg: c };
+  await env.DB.batch([
+    ...monthCfgStmts(env, c),
+    env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').bind('month_mode', mode),
+  ]);
+  await loadMonthCfg(env);
+  await log(env, user.name, '한 달 시작일', { before: { start: before.start, label: before.label, mode: before.mode }, after: { ...c, mode } });
+  return { monthCfg: monthCfg() };
+}
+
+/** B. 달마다 기간 직접 정하기 — month 기간을 from~to로. 앞 달 끝·다음 달 시작이 따라 움직임 */
+export async function saveMonthPeriod(env: Env, user: User, input: { month?: unknown; from?: unknown; to?: unknown }) {
+  const cur = monthCfg();
+  if (cur.mode !== 'custom') throw new UserError('설정 > 한 달 시작일에서 "달마다 기간 직접 정하기"를 먼저 골라 주세요.');
+  const month = String(input.month ?? '');
+  const from = String(input.from ?? '');
+  const to = String(input.to ?? '');
+  if (!isMonth(month) || !isDate(from) || !isDate(to)) throw new UserError('날짜를 다시 확인해 주세요.');
+  const next = nextMonth(month);
+  const nextFrom = addDays(to, 1);
+  const lbl = (m: string) => `${Number(m.slice(5))}월`;
+  if (!startInBounds(month, from)) throw new UserError(`${lbl(month)} 시작은 ${shortDate(addDays(`${month}-01`, -PERIOD_SLACK))} ~ ${shortDate(addDays(`${month}-01`, PERIOD_SLACK))} 사이에서 골라 주세요.`);
+  if (!startInBounds(next, nextFrom)) throw new UserError(`${lbl(month)} 끝은 ${shortDate(addDays(`${next}-01`, -PERIOD_SLACK - 1))} ~ ${shortDate(addDays(`${next}-01`, PERIOD_SLACK - 1))} 사이에서 골라 주세요.`);
+  const before = { prev: monthRange(addMonths(month, -1)), cur: monthRange(month), next: monthRange(next) };
+  setMonthCfg({ ...cur, starts: { ...cur.starts, [month]: from, [next]: nextFrom } });
+  try {
+    for (const m of [addMonths(month, -1), month, next]) {
+      const r = monthRange(m);
+      if (r.from > r.to) throw new UserError(`이렇게 바꾸면 ${lbl(m)}이 하루도 없어져요. 날짜를 다시 골라 주세요.`);
+    }
+  } catch (e) {
+    setMonthCfg(cur);
+    throw e;
+  }
+  // 1일 시작이면 줄을 지워 둔다 (줄 없음 = 1일부터)
+  const put = (m: string, d: string) =>
+    d === `${m}-01`
+      ? env.DB.prepare('DELETE FROM month_periods WHERE month = ?').bind(m)
+      : env.DB.prepare('INSERT INTO month_periods (month, start_date, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT (month) DO UPDATE SET start_date = excluded.start_date, updated_at = excluded.updated_at, updated_by = excluded.updated_by').bind(m, d, Date.now(), user.name);
+  await env.DB.batch([put(month, from), put(next, nextFrom)]);
+  await loadMonthCfg(env);
+  await log(env, user.name, '달 기간 바꾸기', { month, before, after: monthRange(month) });
+  return { monthCfg: monthCfg() };
 }
 
 // ---------- 고정지출 자동 입력 ----------

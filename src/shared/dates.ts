@@ -3,40 +3,65 @@
 export const kstToday = (now = Date.now()) => new Date(now + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
 // ---------- 한 달 시작일 (가족 공용 설정, 2026-12-16) ----------
-// start: 한 달이 시작하는 날 (1~28). 1이면 지금까지처럼 1일~말일.
+// start: 한 달이 시작하는 날 (1~31). 1이면 지금까지처럼 1일~말일.
+// 그 달에 그날이 없으면(예: 31일 시작인데 2월) 그 달 말일부터 시작 (2026-12-27)
 // label: 시작일이 1이 아닐 때 기간 이름 — 'end' = 끝나는 달 이름(12/25~1/24 = 1월, 월급으로 사는 달) / 'start' = 시작하는 달 이름(= 12월)
 // 한 가계부(설치본) = 한 설정이라, 서버는 요청마다·화면은 boot 때 setMonthCfg로 맞춘다.
 export interface MonthCfg {
   start: number;
   label: 'end' | 'start';
+  /** 'day' = A. 매달 같은 날 시작 / 'custom' = B. 달마다 기간 직접 정하기 (2026-12-27) */
+  mode: 'day' | 'custom';
+  /** B에서 직접 정한 달의 시작 날짜 { '2026-12': '2026-11-30' }. 없는 달은 1일부터, 끝 = 다음 달 시작 전날 */
+  starts: Record<string, string>;
 }
-let CFG: MonthCfg = { start: 1, label: 'end' };
-export function normMonthCfg(c?: { start?: unknown; label?: unknown } | null): MonthCfg {
+let CFG: MonthCfg = { start: 1, label: 'end', mode: 'day', starts: {} };
+/** B 시작 날짜가 그 달 1일에서 앞뒤로 며칠까지 벗어날 수 있나 — 이 안이어야 날짜마다 달을 하나로 찾을 수 있음 */
+export const PERIOD_SLACK = 15;
+export const startInBounds = (month: string, date: string) => isDate(date) && date >= addDays(`${month}-01`, -PERIOD_SLACK) && date <= addDays(`${month}-01`, PERIOD_SLACK);
+export function normMonthCfg(c?: { start?: unknown; label?: unknown; mode?: unknown; starts?: unknown } | null): MonthCfg {
   const s = Math.round(Number(c?.start));
-  return { start: Number.isInteger(s) && s >= 1 && s <= 28 ? s : 1, label: c?.label === 'start' ? 'start' : 'end' };
+  const starts: Record<string, string> = {};
+  if (c?.starts && typeof c.starts === 'object') for (const [m, d] of Object.entries(c.starts as Record<string, unknown>)) if (isMonth(m) && typeof d === 'string' && startInBounds(m, d)) starts[m] = d;
+  return { start: Number.isInteger(s) && s >= 1 && s <= 31 ? s : 1, label: c?.label === 'start' ? 'start' : 'end', mode: c?.mode === 'custom' ? 'custom' : 'day', starts };
 }
-export function setMonthCfg(c?: { start?: unknown; label?: unknown } | null) {
+export function setMonthCfg(c?: { start?: unknown; label?: unknown; mode?: unknown; starts?: unknown } | null) {
   CFG = normMonthCfg(c);
 }
 export const monthCfg = (): MonthCfg => CFG;
+/** 1일~말일 그대로인 가계부인가 (기간 글을 따로 안 보여 줌) */
+export const plainMonths = () => CFG.mode === 'day' && CFG.start === 1;
 
 /** 달력 달 (고정지출 날짜·대출 상환표·카드 청구처럼 달력을 따르는 것) */
 export const calMonthOf = (date: string) => date.slice(0, 7);
 
+/** 달력 달 ym에서 가계부 한 달이 시작하는 날 (말일보다 크면 말일) */
+export const startDayIn = (ym: string, start = CFG.start) => Math.min(start, lastDay(ym));
+
+/** 가계부 달의 첫날 */
+export function startOfMonth(month: string): string {
+  if (CFG.mode === 'custom') return CFG.starts[month] ?? `${month}-01`;
+  if (CFG.start === 1) return `${month}-01`;
+  const s = CFG.label === 'end' ? addMonths(month, -1) : month;
+  return `${s}-${String(startDayIn(s)).padStart(2, '0')}`;
+}
+
 /** 가계부 달: 이 날짜가 속한 '한 달' (시작일 설정을 따름) */
 export function monthOf(date: string): string {
   const ym = date.slice(0, 7);
+  if (CFG.mode === 'custom') {
+    // 시작 날짜는 1일 ±15일 안이라 이 날짜는 다음 달·이번 달·지난달 중 하나에 들어감 — 시작이 이 날짜 이하인 가장 늦은 달
+    for (const m of [addMonths(ym, 1), ym]) if (startOfMonth(m) <= date) return m;
+    return addMonths(ym, -1);
+  }
   if (CFG.start === 1) return ym;
-  const startedIn = Number(date.slice(8, 10)) >= CFG.start ? ym : addMonths(ym, -1);
+  const startedIn = Number(date.slice(8, 10)) >= startDayIn(ym) ? ym : addMonths(ym, -1);
   return CFG.label === 'end' ? addMonths(startedIn, 1) : startedIn;
 }
 
-/** 가계부 달의 첫날·마지막 날 */
+/** 가계부 달의 첫날·마지막 날 (마지막 날 = 다음 달 첫날 전날) */
 export function monthRange(month: string): { from: string; to: string } {
-  if (CFG.start === 1) return { from: `${month}-01`, to: `${month}-${String(lastDay(month)).padStart(2, '0')}` };
-  const s = CFG.label === 'end' ? addMonths(month, -1) : month;
-  const p = (n: number) => String(n).padStart(2, '0');
-  return { from: `${s}-${p(CFG.start)}`, to: `${addMonths(s, 1)}-${p(CFG.start - 1)}` };
+  return { from: startOfMonth(month), to: addDays(startOfMonth(addMonths(month, 1)), -1) };
 }
 export const inMonth = (date: string, month: string) => {
   const r = monthRange(month);

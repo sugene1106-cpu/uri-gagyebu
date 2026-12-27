@@ -1,6 +1,7 @@
 // 홈: 이번 달 숫자, 예산 주의 카테고리, 빠른 입력
 import { useCallback, useEffect, useState } from 'react';
-import { addMonths, monthCfg, monthLabel, monthOf, rangeText } from '../shared/dates';
+import { addMonths, monthCfg, monthLabel, monthOf, plainMonths, rangeText } from '../shared/dates';
+import { MonthPeriodPop } from './MonthStart';
 import { parseAmount, rateText, won, type BudgetLine, type MonthTotals, leftLabel, LEFT_HINT , pledgeAmountText } from '../shared/rules';
 import { isSpending } from '../shared/types';
 import { NoSpendCard } from './NoSpend';
@@ -134,7 +135,8 @@ function StartBudget({ lines, month, onError, toast, reload }: { lines: BudgetLi
   );
 }
 
-export function Home({ boot, onError, toast, go }: { boot: Boot; onError: (e: unknown) => void; toast: Toast; go: (hash: string) => void }) {
+export function Home({ boot, onError, toast, go, reloadBoot }: { boot: Boot; onError: (e: unknown) => void; toast: Toast; go: (hash: string) => void; reloadBoot: () => void }) {
+  const [periodPop, setPeriodPop] = useState(false);
   const cover = useLookImage('cover', boot.coverVer);
   const [month, setMonth] = useState(monthOf(boot.today));
   const [d, setD] = useState<MonthData | null>(null);
@@ -156,6 +158,15 @@ export function Home({ boot, onError, toast, go }: { boot: Boot; onError: (e: un
 
   return (
     <div className="home-wrap">
+      {periodPop && (
+        <MonthPeriodPop
+          month={month}
+          today={boot.today}
+          onClose={() => setPeriodPop(false)}
+          onSaved={() => (setPeriodPop(false), toast(`${Number(month.slice(5))}월 기간을 바꿨어요`), reloadBoot(), load(), loadYear())}
+          onError={onError}
+        />
+      )}
         <div className="head">
           {cover && <img className="avatar" src={cover} alt="" />}
           <button className="btn sm" onClick={() => setMonth(addMonths(month, -1))}>
@@ -165,9 +176,12 @@ export function Home({ boot, onError, toast, go }: { boot: Boot; onError: (e: un
           <button className="btn sm" onClick={() => setMonth(addMonths(month, 1))}>
             ▶
           </button>
-          {monthCfg().start === 1
-            ? isNow && <span className="muted">{Number(boot.today.slice(8))}일까지</span>
-            : <span className="muted">{rangeText(month)}{isNow && ` · ${Number(boot.today.slice(5, 7))}/${Number(boot.today.slice(8))}까지`}</span>}
+          {!plainMonths() && <span className="muted">{rangeText(month)}</span>}
+          {monthCfg().mode === 'custom' && (
+            <button className="btn sm mp-btn" onClick={() => setPeriodPop(true)}>
+              기간 바꾸기
+            </button>
+          )}
           <span className="spacer" />
           <span className="muted small">
             단위 원 · 저축률 {t.saveRate === null ? '-' : `${(t.saveRate * 100).toFixed(1)}%`} · 지난달 지출 {won(d.prevTotals.spending)}

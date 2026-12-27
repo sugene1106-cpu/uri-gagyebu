@@ -1,6 +1,6 @@
 // 거래: 검색 · 기간 · 계좌 · 대분류 · 카테고리로 바로 걸러 보기 + 입력(세로 칸)
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { addMonths, monthCfg, monthOf, monthRange, shortDate, weekNo, weekRange, yearRange } from '../shared/dates';
+import { addMonths, plainMonths, monthOf, monthRange, shortDate, weekNo, weekRange, yearRange } from '../shared/dates';
 import { POCKET_KINDS, won } from '../shared/rules';
 import type { Tx } from '../shared/types';
 import { api } from './api';
@@ -96,7 +96,7 @@ export function Transactions({ boot, onError, toast, initial }: { boot: Boot; on
       <tr key={'w' + wk} className="weekhead" onClick={() => setOpened((o) => ({ ...o, [wk]: !isOpen }))}>
         <td colSpan={9}>
           <span className="caret">{isOpen ? '▾' : '▸'}</span> <b>{Number(m.slice(5))}월 {w}주차</b>
-          <span className="muted small"> {monthCfg().start === 1 ? `${Number(r.from.slice(8))}일~${Number(r.to.slice(8))}일` : `${Number(r.from.slice(5, 7))}/${Number(r.from.slice(8))}~${Number(r.to.slice(5, 7))}/${Number(r.to.slice(8))}`} · {these.length}건</span>
+          <span className="muted small"> {plainMonths() ? `${Number(r.from.slice(8))}일~${Number(r.to.slice(8))}일` : `${Number(r.from.slice(5, 7))}/${Number(r.from.slice(8))}~${Number(r.to.slice(5, 7))}/${Number(r.to.slice(8))}`} · {these.length}건</span>
           <span className="wsum">
             지출 <b>{won(spend)}</b>
             {inc > 0 && (
@@ -197,7 +197,7 @@ export function Transactions({ boot, onError, toast, initial }: { boot: Boot; on
                 <DateInput className="text sm" value={to} onChange={setTo} /> 까지
               </>
             )}
-            {monthCfg().start !== 1 && (period === 'month' || period === 'last' || period === 'year') && (
+            {!plainMonths() && (period === 'month' || period === 'last' || period === 'year') && (
               <span className="period-range">
                 {period === 'year'
                   ? `${thisMonth.slice(0, 4)}년 · ${shortDate(range.from)} ~ ${shortDate(range.to)}`

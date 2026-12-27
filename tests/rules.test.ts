@@ -221,7 +221,7 @@ describe('주식 평가금액', () => {
 });
 
 // ---------- 한 달 시작일 (2026-12-16) ----------
-import { dayOfMonth as _dom, daysOfMonth as _dsm, inMonth as _in, monthOf as _mo, monthRange as _mr, setMonthCfg as _set, weekNo as _wn, weekRange as _wr, yearRange as _yr } from '../src/shared/dates';
+import { addDays as _ad, addMonths as _am, dayOfMonth as _dom, daysOfMonth as _dsm, inMonth as _in, monthOf as _mo, monthRange as _mr, setMonthCfg as _set, weekNo as _wn, weekRange as _wr, yearRange as _yr } from '../src/shared/dates';
 
 describe('한 달 시작일', () => {
   afterEach(() => _set(null));
@@ -257,7 +257,7 @@ describe('한 달 시작일', () => {
     expect(_mr('2026-12')).toEqual({ from: '2026-12-25', to: '2027-01-24' });
   });
   it('모든 날짜가 정확히 한 달에만 들어간다', () => {
-    for (const c of [{ start: 2, label: 'end' }, { start: 15, label: 'start' }, { start: 28, label: 'end' }]) {
+    for (const c of [{ start: 2, label: 'end' }, { start: 15, label: 'start' }, { start: 28, label: 'end' }, { start: 29, label: 'end' }, { start: 30, label: 'start' }, { start: 31, label: 'end' }, { start: 31, label: 'start' }]) {
       _set(c);
       for (let t = Date.UTC(2025, 0, 1); t <= Date.UTC(2028, 11, 31); t += 86400000) {
         const d = new Date(t).toISOString().slice(0, 10);
@@ -270,8 +270,55 @@ describe('한 달 시작일', () => {
       }
     }
   });
+  it('31일 시작 · 없는 날은 말일부터 (2026-12-27)', () => {
+    _set({ start: 31, label: 'end' });
+    expect(_mr('2027-01')).toEqual({ from: '2026-12-31', to: '2027-01-30' });
+    expect(_mr('2027-02')).toEqual({ from: '2027-01-31', to: '2027-02-27' });
+    expect(_mr('2027-03')).toEqual({ from: '2027-02-28', to: '2027-03-30' });
+    expect(_mr('2027-05')).toEqual({ from: '2027-04-30', to: '2027-05-30' });
+    expect(_mo('2027-02-28')).toBe('2027-03');
+    expect(_mo('2027-04-30')).toBe('2027-05');
+    expect(_mo('2027-04-29')).toBe('2027-04');
+    _set({ start: 30, label: 'start' });
+    expect(_mr('2028-01')).toEqual({ from: '2028-01-30', to: '2028-02-28' });
+    expect(_mr('2028-02')).toEqual({ from: '2028-02-29', to: '2028-03-29' });
+  });
+  it('B. 달마다 기간 직접 정하기 (2026-12-27)', () => {
+    _set({ mode: 'custom', starts: { '2026-12': '2026-11-30', '2027-01': '2027-01-04' } });
+    expect(_mr('2026-11')).toEqual({ from: '2026-11-01', to: '2026-11-29' });
+    expect(_mr('2026-12')).toEqual({ from: '2026-11-30', to: '2027-01-03' });
+    expect(_mr('2027-01')).toEqual({ from: '2027-01-04', to: '2027-01-31' });
+    expect(_mr('2027-02')).toEqual({ from: '2027-02-01', to: '2027-02-28' });
+    expect(_mo('2026-11-29')).toBe('2026-11');
+    expect(_mo('2026-11-30')).toBe('2026-12');
+    expect(_mo('2027-01-03')).toBe('2026-12');
+    expect(_mo('2027-01-04')).toBe('2027-01');
+    expect(_wr('2026-12', 5)).toEqual({ from: '2026-12-28', to: '2027-01-03' });
+    expect(_wn('2027-01-03')).toBe(5);
+    expect(_yr('2027')).toEqual({ from: '2027-01-04', to: '2027-12-31' });
+  });
+  it('B. 늦게 시작하는 달·범위 밖 날짜는 버림', () => {
+    _set({ mode: 'custom', starts: { '2026-12': '2026-12-10', '2027-01': '2026-10-01' } });
+    expect(_mo('2026-12-09')).toBe('2026-11');
+    expect(_mr('2026-11')).toEqual({ from: '2026-11-01', to: '2026-12-09' });
+    expect(_mr('2027-01').from).toBe('2027-01-01');
+  });
+  it('B. 모든 날짜가 정확히 한 달에만 들어간다', () => {
+    const starts: Record<string, string> = {};
+    let m = '2025-01';
+    for (let i = 0; i < 48; i++, m = _am(m, 1)) {
+      const off = ((i * 7) % 29) - 14; // -14 ~ +14일
+      if (i % 3 !== 2) starts[m] = _ad(`${m}-01`, off);
+    }
+    _set({ mode: 'custom', starts });
+    for (let t = Date.UTC(2025, 1, 1); t <= Date.UTC(2028, 10, 30); t += 86400000) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      const r = _mr(_mo(d));
+      expect(d >= r.from && d <= r.to).toBe(true);
+    }
+  });
   it('이상한 값은 1일로', () => {
-    _set({ start: 31, label: 'x' });
+    _set({ start: 32, label: 'x' });
     expect(_mo('2026-12-31')).toBe('2026-12');
   });
 });

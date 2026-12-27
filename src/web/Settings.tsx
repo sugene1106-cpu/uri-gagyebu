@@ -9,8 +9,8 @@ import { GROUP_ICON, Icon, ICONS, iconKey } from './Icon';
 import type { Boot, Toast } from './data';
 import { NotionCleanup } from './NotionCleanup';
 import { ExportYear } from './ExportYear';
-import { MonthStartPicker } from './MonthStart';
-import { monthOf, rangeText } from '../shared/dates';
+import { MonthPeriodPop, MonthStartPicker } from './MonthStart';
+import { addMonths, monthOf, rangeText } from '../shared/dates';
 
 type STab = 'cat' | 'rec' | 'month' | 'family' | 'feature' | 'look' | 'notion';
 export function Settings({ boot, onError, toast, reloadBoot, initialTab }: { boot: Boot; onError: (e: unknown) => void; toast: Toast; reloadBoot: () => void; initialTab?: string }) {
@@ -64,43 +64,95 @@ export function Settings({ boot, onError, toast, reloadBoot, initialTab }: { boo
 
 type P = { boot: Boot; onError: (e: unknown) => void; toast: Toast; reloadBoot: () => void };
 
-/** 한 달 시작일 (가족 공용) — 월급날에 맞춰 25일~다음 달 24일처럼 */
+/** 한 달 시작일 (가족 공용) — A. 매달 같은 날 시작(월급날 25일 등) / B. 달마다 기간 직접 정하기 */
 function MonthStartSettings({ boot, onError, toast, reloadBoot }: P) {
   const cur = boot.monthCfg ?? { start: 1, label: 'end' as const };
+  const curMode = cur.mode ?? 'day';
+  const [mode, setMode] = useState<'day' | 'custom'>(curMode);
   const [start, setStart] = useState(cur.start);
   const [label, setLabel] = useState<'end' | 'start'>(cur.label);
-  const changed = start !== cur.start || (start !== 1 && label !== cur.label);
+  const [pop, setPop] = useState<string | null>(null);
+  const changed = mode !== curMode || (mode === 'day' && (start !== cur.start || (start !== 1 && label !== cur.label)));
   async function save() {
     try {
-      await api('/month-cfg', { start, label });
-      toast(start === 1 ? '한 달을 1일~말일로 셀게요' : `한 달을 ${start}일부터 셀게요`);
+      await api('/month-cfg', { start, label, mode });
+      toast(mode === 'custom' ? '달마다 기간을 직접 정할게요. 홈의 [기간 바꾸기]에서 정해요' : start === 1 ? '한 달을 1일~말일로 셀게요' : `한 달을 ${start}일부터 셀게요`);
       reloadBoot();
     } catch (e) {
       onError(e);
     }
   }
   const nowMonth = monthOf(boot.today);
+  const rows = [0, 1, 2].map((i) => addMonths(nowMonth, i));
   return (
     <div className="card" style={{ maxWidth: 620 }}>
-      <h3>한 달 시작일</h3>
-      <MonthStartPicker today={boot.today} start={start} label={label} onChange={(s, l) => (setStart(s), setLabel(l))} />
+      <h3>한 달 나누기</h3>
+      <button type="button" className={`ms-opt ms-mode ${mode === 'day' ? 'on' : ''}`} onClick={() => setMode('day')}>
+        <span className="ms-dot" />
+        <span>
+          <b>A. 매달 같은 날 시작</b>
+          <span className="muted small ms-sub">월급날처럼 매달 같은 날에 끊어요.</span>
+        </span>
+      </button>
+      {mode === 'day' && (
+        <div className="ms-body">
+          <MonthStartPicker today={boot.today} start={start} label={label} onChange={(s, l) => (setStart(s), setLabel(l))} />
+        </div>
+      )}
+      <button type="button" className={`ms-opt ms-mode ${mode === 'custom' ? 'on' : ''}`} onClick={() => setMode('custom')}>
+        <span className="ms-dot" />
+        <span>
+          <b>B. 달마다 기간 직접 정하기</b>
+          <span className="muted small ms-sub">주 단위로 끊는 것처럼 달마다 날짜가 다를 때.</span>
+        </span>
+      </button>
+      {mode === 'custom' && (
+        <div className="ms-body muted small">홈의 [기간 바꾸기]에서 달마다 시작·끝을 정해요. 정하지 않은 달은 1일부터예요.</div>
+      )}
       <div className="row" style={{ marginTop: 14, gap: 12 }}>
         <button className="btn main" disabled={!changed} onClick={save}>
           저장
         </button>
-        {!changed && (
+        {!changed && curMode === 'day' && (
           <span className="muted small">
             지금 이번 달: {Number(nowMonth.slice(5))}월 ({rangeText(nowMonth)})
           </span>
         )}
       </div>
+      {!changed && curMode === 'custom' && (
+        <>
+          <div className="ms-q" style={{ marginTop: 20, fontWeight: 700 }}>정한 기간</div>
+          <table className="list mp-list">
+            <tbody>
+              {rows.map((m) => {
+                return (
+                  <tr key={m}>
+                    <td>
+                      <b>{Number(m.slice(5))}월</b>
+                    </td>
+                    <td className="num">
+                      {rangeText(m)}
+                    </td>
+                    <td className="r">
+                      <button className="btn sm" onClick={() => setPop(m)}>
+                        바꾸기
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {pop && <MonthPeriodPop month={pop} today={boot.today} onClose={() => setPop(null)} onSaved={() => (setPop(null), toast('기간을 바꿨어요'), reloadBoot())} onError={onError} />}
+        </>
+      )}
       <details className="help">
         <summary>바꾸면 무엇이 달라지나요?</summary>
         <ul>
           <li>거래 화면의 '이번 달·지난달', 월말 결산, 예산, 홈 월별 표, 자산 추이, 단기로드맵이 모두 고른 기간으로 묶여요.</li>
           <li>적어 둔 거래는 그대로예요. 달을 나누는 선만 바뀌어요.</li>
           <li>쓰던 중에 바꾸면 지난 결산 숫자도 새 기간으로 다시 계산돼요.</li>
-          <li>주차는 시작일부터 7일씩 끊어요 (25일 시작이면 25일~다음 달 1일이 1주차).</li>
+          <li>주차는 그 달 첫날부터 7일씩 끊어요 (25일 시작이면 25일~다음 달 1일이 1주차). 주 단위로 끊으면 실제 한 주와 딱 맞아요.</li>
           <li>'1월로 부르기'를 고르면 12/25~12/31 거래는 내년 1월 결산·내년 연간 결산에 들어가요.</li>
           <li>고정지출은 정한 날짜(예: 매달 5일) 그대로 들어가고, 그 날짜가 속한 달 결산에 잡혀요.</li>
           <li>카드값 정리·대출 상환표·엑셀로 받기는 달력(1일~말일) 그대로예요.</li>
